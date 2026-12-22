@@ -20,6 +20,7 @@ from __future__ import annotations
 import asyncio
 import fnmatch
 import hashlib
+import json
 import logging
 import re
 import uuid
@@ -40,6 +41,7 @@ LIVE_POLL_MAX = 1000          # most history items ingested per live poll
 MAX_MODEL_ERRORS_IN_ROW = 3   # then the job auto-pauses (Ollama probably down)
 MAX_ITEM_ATTEMPTS = 2         # then that one item is given up on
 MAX_POLL_FAILURES = 10        # consecutive Burp poll failures before a live job stops
+RESUME_OVERLAP = 20           # re-read this many items when resuming: late responses get picked up
 
 
 def in_scope(ex: Exchange, patterns: list[str]) -> bool:
@@ -112,6 +114,7 @@ class Job:
     polls: int = 0
     last_poll: str | None = None
     next_offset: int = 0
+    start_offset: int = 0        # history position this job started reading from
     buffered: int = 0
     error: str | None = None
     llm_last_error: str = ""
@@ -123,6 +126,8 @@ class Job:
     _buffer: list = field(default_factory=list, repr=False)
     _last_buffer_len: int = field(default=0, repr=False)
     _errors_in_row: int = field(default=0, repr=False)
+    _resume: bool = field(default=False, repr=False)       # live: find the saved position first
+    _remember: bool = field(default=False, repr=False)     # save how far this job has read
 
     def warn(self, msg: str) -> None:
         if msg not in self.warnings:
@@ -146,12 +151,14 @@ class Job:
 
 
 class Pipeline:
-    def __init__(self, store: Store, burp, llm=ollama_client):
+    def __init__(self, store: Store, burp, llm=ollama_client, target: str = "web"):
         self.store, self.burp, self.llm = store, burp, llm
+        self.target = target
 
     # ---- single exchange ------------------------------------------
     def analyze_deterministic(self, ex: Exchange) -> int:
         """Run checks, store item and findings. Returns number of NEW findings."""
+        ex.target = self.target
         if self.store.upsert_item(ex):   # count coverage once per distinct request
             self.store.add_coverage(wstg.exercised(ex))
         return self._store_candidates(ex, checks.run_checks(ex))
@@ -191,6 +198,7 @@ class Pipeline:
 
     async def analyze_llm(self, ex: Exchange, job: Job | None = None) -> int:
         """Model-review one exchange. Marks it done only on success (errors leave it queued)."""
+        ex.target = self.target
         res = await self.llm.triage(ex)
         where = f"{ex.method} {ex.path_only}"
         if res.error and res.error_kind == "timeout" and await self._ollama_healthy():
@@ -239,9 +247,14 @@ class Pipeline:
         return n
 
     # ---- jobs ------------------------------------------------------
-    async def scan_burp(self, job: Job, count: int, offset: int, scope: list[str],
+    async def scan_burp(self, job: Job, count: int, offset: int | None, scope: list[str],
                         use_llm: bool, regex: str | None = None) -> None:
-        """Run a job to completion (once) or until canceled (live). Never raises."""
+        """Run a job to completion (once) or until canceled (live). Never raises.
+
+        offset=None continues where the last scan of this engagement stopped.
+        """
+        # A regex search or a hand-picked offset does not cover history from the start.
+        job._remember = regex is None and not offset
         logger.info("job %s started (%s, engagement %s)", job.id, job.mode, job.engagement_id or "-")
         try:
             if job.mode == "live":
@@ -258,14 +271,27 @@ class Pipeline:
                     job.id, job.status, job.fetched, job.new_findings, job.llm_errors)
 
     async def _once(self, job, count, offset, scope, use_llm, regex) -> None:
-        texts = await self._pull(count, offset, regex)
+        fp = await self._fingerprint() if job._remember else None
+        overlap = 0
+        if offset is None:
+            saved = await self._saved_position(scope, use_llm, fp) if job._remember else 0
+            offset = max(0, saved - RESUME_OVERLAP)
+            overlap = saved - offset
+        job.start_offset = offset
+        texts = await self._pull(count + overlap, offset, regex)
         self._ingest(job, self._parse(job, texts, scope), use_llm)
+        end = offset + len(texts)
+        if job._remember:
+            self._save_position(end, scope, use_llm, fp)
+        if len(texts) == count + overlap and await self.burp.history(1, end, regex):
+            job.warn("There is more history than this scan pulled. Scan again to continue.")
         if use_llm:
             job.llm_total = self.store.queue_depth()  # includes leftovers from a canceled run
             await self._drain(job, forever=False)
 
     async def _live(self, job, scope, use_llm, regex, offset) -> None:
-        job.next_offset = offset
+        job._resume = offset is None
+        job.next_offset = job.start_offset = offset or 0
         job.llm_total = self.store.queue_depth() if use_llm else 0
         worker = asyncio.create_task(self._drain(job, forever=True)) if use_llm else None
         failures = 0
@@ -298,6 +324,34 @@ class Pipeline:
             while job.paused:
                 await asyncio.sleep(0.25)
             job.status = "running"
+
+    # ---- where the last scan got to ---------------------------------
+    async def _fingerprint(self, regex: str | None = None) -> str | None:
+        """Identifies the first history item, so a cleared or replaced history is noticed."""
+        probe = [t for b in await self.burp.history(1, 0, regex) for t in split_history_texts(b)]
+        return hashlib.sha1(probe[0].encode("utf-8", "replace")).hexdigest() if probe else None
+
+    def _mark(self, scope: list[str], use_llm: bool, fp: str | None) -> int:
+        """Saved position, or 0 if it was made for a different history or scope."""
+        raw = self.store.meta_get("history_mark_llm" if use_llm else "history_mark_checks")
+        mark = json.loads(raw) if raw else {}
+        same = fp is not None and mark.get("first") == fp and mark.get("scope") == sorted(scope)
+        return mark.get("position", 0) if same else 0
+
+    async def _saved_position(self, scope: list[str], use_llm: bool, fp: str | None) -> int:
+        pos = self._mark(scope, use_llm, fp)
+        if pos and not await self.burp.history(1, pos - 1, None):
+            return 0   # history is now shorter than what was read: start over
+        return pos
+
+    def _save_position(self, position: int, scope: list[str], use_llm: bool, fp: str | None) -> None:
+        if fp is None:
+            return
+        # A model scan also covers the checks; a checks-only scan says nothing about the model.
+        for llm in ((True, False) if use_llm else (False,)):
+            self.store.meta_set("history_mark_llm" if llm else "history_mark_checks", json.dumps(
+                {"position": max(position, self._mark(scope, llm, fp)), "first": fp,
+                 "scope": sorted(scope)}))
 
     # ---- ingest ----------------------------------------------------
     async def _pull(self, count: int, offset: int, regex: str | None) -> list[str]:
@@ -368,8 +422,11 @@ class Pipeline:
     async def _poll(self, job: Job, scope: list[str], use_llm: bool, regex: str | None) -> None:
         """One live-mode poll: ingest only history added since the last one."""
         # Detect a cleared history: the item at position 0 changes.
-        probe = [t for b in await self.burp.history(1, 0, regex) for t in split_history_texts(b)]
-        fp = hashlib.sha1(probe[0].encode("utf-8", "replace")).hexdigest() if probe else None
+        fp = await self._fingerprint(regex)
+        if job._resume:
+            saved = await self._saved_position(scope, use_llm, fp) if job._remember else 0
+            job.next_offset = job.start_offset = max(0, saved - RESUME_OVERLAP)
+            job._resume = False
         if job._first_fp is not None and fp != job._first_fp:
             job.warn("Burp history changed (cleared?): resynced from the start.")
             job.next_offset = 0
@@ -389,6 +446,8 @@ class Pipeline:
             batch, job._buffer = job._buffer, []
             job._last_buffer_len = 0
             self._ingest(job, self._parse(job, batch, scope), use_llm)
+            if job._remember:
+                self._save_position(job.next_offset, scope, use_llm, fp)
         else:
             job._last_buffer_len = n
         job.buffered = len(job._buffer)

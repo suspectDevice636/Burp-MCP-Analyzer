@@ -16,6 +16,7 @@ from fastapi.staticfiles import StaticFiles
 from config.config import APP_DESCRIPTION, APP_NAME, APP_VERSION, settings
 from routes import engagements, findings, health, scan
 from routes import logs as logs_routes
+from routes import masvs as masvs_routes
 from routes import wstg as wstg_routes
 from security import require_token
 from services import eventlog, ollama_client
@@ -62,6 +63,7 @@ app.include_router(scan.router, prefix="/api", tags=["Scan"], dependencies=auth)
 app.include_router(findings.router, prefix="/api", tags=["Findings"], dependencies=auth)
 app.include_router(logs_routes.router, prefix="/api", tags=["Logs"], dependencies=auth)
 app.include_router(wstg_routes.router, prefix="/api", tags=["WSTG"], dependencies=auth)
+app.include_router(masvs_routes.router, prefix="/api", tags=["MASVS"], dependencies=auth)
 
 
 UI_DIR = Path(__file__).parent / "ui"

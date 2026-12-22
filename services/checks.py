@@ -424,6 +424,8 @@ def check_cache_control(ex: Exchange) -> list[Candidate]:
     cc = (r.header("cache-control") or "").lower()
     if "no-store" in cc:
         return []
+    where = ("iOS may write a copy to the app's URL cache on the device" if ex.target == "ios"
+             else "shared proxies or the browser (back button, shared computers) may keep a copy")
     sensitive = bool(SENSITIVE_KEYS.search(r.body) or EMAIL.search(r.body)
                      or SENSITIVE_RESPONSE_PATH.search(ex.path_only))
     if not sensitive:
@@ -432,7 +434,7 @@ def check_cache_control(ex: Exchange) -> list[Candidate]:
         "cache_control_missing", "Authenticated response with personal data is cacheable",
         "low", "low", f"{ex.method} {ex.path_only} -> {r.status}; Cache-Control: {cc or '(absent)'}",
         "The response carries account data for a logged-in user but does not send Cache-Control: no-store, "
-        "so shared proxies or the browser (back button, shared computers) may keep a copy.",
+        f"so {where}.",
         "Send Cache-Control: no-store on authenticated responses that contain personal data.",
         f"cache:{ex.host}{path_template(ex.path_only)[0]}")]
 
@@ -565,11 +567,66 @@ CHECKS = [
 ]
 
 
+# ------------------------------------------------------------- iOS app traffic
+DEVICE_FIELDS = {"idfa", "idfv", "advertisingid", "imei", "udid", "macaddress", "latitude", "longitude"}
+JSON_KEY = re.compile(r'"([A-Za-z_\-]{3,30})"\s*:')
+LONG_TOKEN_DAYS = 30
+
+
+def check_device_data(ex: Exchange) -> list[Candidate]:
+    """Hardware/advertising identifiers or location sent by the app. Names only: values are personal data."""
+    names = [k.split(".")[-1] for k in ex.params] + [k for k, _ in ex.request.headers]
+    names += JSON_KEY.findall(ex.request.body)
+    found = sorted({n for n in names
+                    if re.sub(r"[-_]", "", n.lower()).removeprefix("x") in DEVICE_FIELDS})
+    if not found:
+        return []
+    return [Candidate(
+        "device_data_sent", f"App sends device identifiers or location: {', '.join(found)}", "info", "medium",
+        f"{ex.method} {ex.path_only} sends field(s): {', '.join(found)}",
+        "The app transmits data that can identify or locate the user. Check that it is needed, disclosed "
+        "in the privacy label and consented to, and which third parties receive it.",
+        "Send only what the feature needs, with consent; prefer app-scoped random identifiers.",
+        f"device:{ex.host}:{','.join(found).lower()}")]
+
+
+def check_token_lifetime(ex: Exchange) -> list[Candidate]:
+    """A JWT issued to the app with no expiry, or one far in the future."""
+    for m in JWT_RE.finditer(ex.response.body):
+        seg = m.group(0).split(".")[1]
+        try:
+            claims = json.loads(base64.urlsafe_b64decode(seg + "=" * (-len(seg) % 4)))
+            exp, iat = claims.get("exp"), claims.get("iat")
+            days = None if exp is None or iat is None else (exp - iat) / 86400
+        except Exception:  # noqa: BLE001 - not a decodable token
+            continue
+        if exp is not None and (days is None or days <= LONG_TOKEN_DAYS):
+            continue
+        life = "no expiry" if exp is None else f"a lifetime of {days:.0f} days"
+        return [Candidate(
+            "long_lived_token", f"Token issued to the app has {life}", "low", "medium",
+            f"{ex.method} {ex.path_only} returned {_redact(m.group(0), 12)} with {life}",
+            "A token kept on a phone that stays valid this long remains usable if the device, a backup or "
+            "a log is compromised.",
+            "Issue short-lived access tokens with revocable refresh tokens.",
+            f"longjwt:{ex.host}")]
+    return []
+
+
+# Judged only by a browser, so noise for a native app's API traffic.
+BROWSER_ONLY = (check_security_headers, check_cookies, check_cors, check_html_comments,
+                check_source_map, check_csrf_lead)
+IOS_CHECKS = [check_device_data, check_token_lifetime]
+
+
 def run_checks(ex: Exchange) -> list[Candidate]:
     if ex.response is None:
         return []
+    checks = CHECKS
+    if ex.target == "ios":
+        checks = [c for c in CHECKS if c not in BROWSER_ONLY] + IOS_CHECKS
     out: list[Candidate] = []
-    for fn in CHECKS:
+    for fn in checks:
         out.extend(fn(ex))
     return out
 

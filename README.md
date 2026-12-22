@@ -39,7 +39,7 @@ Burp (VM) ──MCP──▶  this service  ──▶ Ollama (local model)
 will surface things worth a look (exposed data, error leaks, IDOR candidates); you confirm them.
 Logic and authorization flaws mostly still need you.
 
-**Features:** a separate workspace per client engagement (pentest or bug bounty), one-shot and live
+**Features:** a separate workspace per client engagement (web app or iOS app traffic, pentest or bug bounty), one-shot and live
 scans with pause/resume/stop, evidence-checked model findings, OWASP WSTG v4.2 tagging and coverage,
 a review UI, and Markdown reports.
 

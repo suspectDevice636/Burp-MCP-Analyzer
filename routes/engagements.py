@@ -14,6 +14,7 @@ class EngagementCreate(BaseModel):
     scope: list[str] = Field(default_factory=list, description="Hosts in scope, e.g. app.client.com or *.client.com")
     notes: str = Field("", max_length=4000)
     kind: Literal["pentest", "bounty"] = Field("pentest", description="Decides the report format")
+    target: Literal["web", "ios"] = Field("web", description="What is being tested")
 
 
 class EngagementUpdate(BaseModel):
@@ -23,6 +24,7 @@ class EngagementUpdate(BaseModel):
     notes: str | None = Field(None, max_length=4000)
     status: Literal["active", "archived"] | None = None
     kind: Literal["pentest", "bounty"] | None = None
+    target: Literal["web", "ios"] | None = None
 
 
 class DeleteRequest(BaseModel):
@@ -70,7 +72,7 @@ async def list_engagements(request: Request):
 
 @router.post("/engagements", status_code=201)
 async def create_engagement(body: EngagementCreate, request: Request):
-    e = _call(request.app.state.engagements.create, body.name, body.client, body.scope, body.notes, body.kind)
+    e = _call(request.app.state.engagements.create, body.name, body.client, body.scope, body.notes, body.kind, body.target)
     return _view(request, e)
 
 

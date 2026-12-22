@@ -197,6 +197,7 @@ TAGS: dict[str, list[str]] = {
     "csrf_lead": ["SESS-05"],
     "session_not_rotated": ["SESS-03"],
     "http_methods": ["CONF-06"],
+    "long_lived_token": ["SESS-01"],
 }
 
 
@@ -263,7 +264,12 @@ def exercised(ex: Exchange) -> set[str]:
         hit.add("CLNT-07")
     if 300 <= (r.status or 0) < 400 and ex.params:
         hit.add("CLNT-04")
+    if ex.target == "ios":   # their checks are skipped, so nothing was "checked"
+        hit -= BROWSER_ONLY_TESTS
     return hit
+
+
+BROWSER_ONLY_TESTS = frozenset({"CONF-02", "CONF-07", "CLNT-07", "CLNT-09", "SESS-02", "SESS-05"})
 
 
 AUTOMATED = frozenset({
@@ -313,7 +319,7 @@ def build_view(findings: list[dict], coverage: dict[str, int], notes: dict[str, 
     return {"version": VERSION, "summary": summary, "categories": cats}
 
 
-def rebuild(store) -> int:
+def rebuild(store, target: str = "web") -> int:
     """Recompute automated coverage from every stored request. Returns how many were examined."""
     from services.httpmsg import build_exchange
 
@@ -324,6 +330,7 @@ def rebuild(store) -> int:
         if ex is None:
             continue
         n += 1
+        ex.target = target
         for t in exercised(ex):
             counts[t] = counts.get(t, 0) + 1
     store.reset_coverage(counts)

@@ -30,4 +30,6 @@ responses with personal data (ATHN-06), exposed JS source maps and HTML comments
 reissued at login (SESS-03, a lead) and TRACE enabled (CONF-06). Cleartext credentials (ATHN-01) isn't
 detected because Burp history usually doesn't say whether a request used HTTP or HTTPS.
 
+WSTG test names are © The OWASP Foundation, [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/).
+
 [← Back to the README](../README.md)

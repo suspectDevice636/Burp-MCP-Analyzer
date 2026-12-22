@@ -157,6 +157,8 @@ class Store:
         """Drop the backlog (items stay stored and deterministic findings are kept)."""
         with self._lock:
             n = self._db.execute("UPDATE items SET llm_queued=0 WHERE llm_queued=1 AND llm_done=0").rowcount
+            # forget how far model scans got, so the next one picks the dropped items up again
+            self._db.execute("DELETE FROM meta WHERE key='history_mark_llm'")
             self._db.commit()
         return n
 

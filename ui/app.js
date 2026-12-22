@@ -11,11 +11,11 @@ const state = {
   engagement: null, engagements: [], editing: null, deleting: null,
   findings: [], visible: [], selected: null, openGroups: new Set(),
   job: null, activeJob: null, queue: 0,
-  wstgFilter: null, cov: null, covOpen: new Set(),
+  wstgFilter: null, masvsFilter: null, cov: null, covOpen: new Set(), masOpen: new Set(),
 };
 let tickTimer = null, lastSeenNew = -1, lastSeenStatus = "";
 const readOnly = () => state.engagement?.status === "archived";
-const kindLabel = (k) => (k === "bounty" ? "Bug bounty" : "Web app pentest");
+const kindLabel = (e) => `${e.target === "ios" ? "iOS app" : "Web app"} ${e.kind === "bounty" ? "bug bounty" : "pentest"}`;
 
 function el(tag, attrs = {}, ...kids) {
   const n = document.createElement(tag);
@@ -77,13 +77,16 @@ function setView(name) {
   $("btn-switch").hidden = !review;
   $("title").hidden = review;
   $("view-coverage").hidden = true;
+  $("view-masvs").hidden = true;
+  $("btn-masvs").hidden = !review || state.engagement?.target !== "ios";
+  $("btn-masvs").textContent = "MASVS checklist";
   $("btn-wstg").hidden = !review;
   $("btn-wstg").textContent = "WSTG coverage";
   $("btn-scan").hidden = !review || readOnly();
   $("btn-report").hidden = !review;
   $("ro-badge").hidden = !(review && readOnly());
   $("kind-badge").hidden = !review;
-  if (review && state.engagement) $("kind-badge").textContent = kindLabel(state.engagement.kind);
+  if (review && state.engagement) $("kind-badge").textContent = kindLabel(state.engagement);
   if (!review) { $("stats").replaceChildren(); document.documentElement.style.removeProperty("--eng"); }
 }
 
@@ -124,7 +127,7 @@ function card(e) {
   const art = el("article", { class: "card" + (archived ? " archived" : "") },
     el("div", { class: "card-top" },
       el("h3", { text: e.name }),
-      badge(kindLabel(e.kind)),
+      badge(kindLabel(e)),
       e.running ? badge("● scanning", "run") : null,
       archived ? badge("archived") : null,
       lastUsed ? badge("last used") : null),
@@ -149,7 +152,8 @@ async function openEngagement(e) {
   try { e = await api(`/engagements/${e.id}/open`, { method: "POST" }); } catch (err) { alert(err.message); return; }
   localStorage.setItem("lastEngagement", e.id);
   state.engagement = e;
-  Object.assign(state, { findings: [], visible: [], selected: null, job: null, wstgFilter: null, cov: null });
+  Object.assign(state, { findings: [], visible: [], selected: null, job: null, wstgFilter: null, masvsFilter: null, cov: null });
+  state.masOpen.clear();
   state.openGroups.clear();
   lastSeenNew = -1; lastSeenStatus = "";
   $("f-status").value = "candidate"; $("f-severity").value = ""; $("f-source").value = ""; $("f-search").value = "";
@@ -178,6 +182,7 @@ function engDialog(e) {
   $("eng-f-scope").value = e ? e.scope.join("\n") : "";
   $("eng-f-notes").value = e ? e.notes : "";
   document.querySelectorAll("input[name=eng-kind]").forEach((r) => (r.checked = !!e && r.value === e.kind));
+  document.querySelectorAll("input[name=eng-target]").forEach((r) => (r.checked = r.value === (e?.target || "web")));
   $("eng-error").hidden = true;
   $("dlg-eng").showModal();
   $("eng-f-name").focus();
@@ -191,8 +196,9 @@ $("eng-save").onclick = async () => {
     notes: $("eng-f-notes").value,
   };
   body.kind = document.querySelector("input[name=eng-kind]:checked")?.value;
+  body.target = document.querySelector("input[name=eng-target]:checked")?.value;
   if (!body.name) { $("eng-error").textContent = "Name is required."; $("eng-error").hidden = false; return; }
-  if (!body.kind) { $("eng-error").textContent = "Choose the type of work: web app pentest or bug bounty."; $("eng-error").hidden = false; return; }
+  if (!body.kind) { $("eng-error").textContent = "Choose the type of work: pentest or bug bounty."; $("eng-error").hidden = false; return; }
   try {
     if (state.editing) await api(`/engagements/${state.editing.id}`, { method: "PATCH", body: JSON.stringify(body) });
     else await api("/engagements", { method: "POST", body: JSON.stringify(body) });
@@ -227,6 +233,7 @@ async function load() {
   for (const [id, key] of [["f-status", "status"], ["f-severity", "severity"], ["f-source", "source"]])
     if ($(id).value) q.set(key, $(id).value);
   if (state.wstgFilter) q.set("wstg", state.wstgFilter);
+  if (state.masvsFilter) q.set("masvs", state.masvsFilter);
   renderWstgChip();
   try {
     const data = await api("/findings?" + q);
@@ -238,10 +245,11 @@ async function load() {
 
 function renderWstgChip() {
   const b = $("wstg-clear");
-  b.hidden = !state.wstgFilter;
+  b.hidden = !state.wstgFilter && !state.masvsFilter;
   if (state.wstgFilter) b.textContent = `WSTG-${state.wstgFilter} ✕`;
+  if (state.masvsFilter) b.textContent = `${state.masvsFilter} ✕`;
 }
-$("wstg-clear").onclick = () => { state.wstgFilter = null; load(); };
+$("wstg-clear").onclick = () => { state.wstgFilter = state.masvsFilter = null; load(); };
 
 async function loadStats() {
   if (!state.engagement) return;
@@ -365,6 +373,9 @@ function detail(f) {
     el("div", { class: "meta" }, sevBadge(f.severity), badge("conf: " + f.confidence), badge(f.source), badge(f.type), badge(f.status),
       f.evidence_quality === "weak" ? badge("weak evidence", "weak") : null),
     el("div", { class: "mono", text: `${f.method || ""} ${f.url || ""}` }),
+    (f.masvs_labels || []).length ? field("OWASP MASVS", el("div", { class: "wtags" }, ...f.masvs_labels.map((l) => {
+      const b = badge(l.id, "st-tested"); b.title = l.name; return b;
+    }))) : null,
     field("OWASP WSTG v4.2", el("div", {},
       el("div", { class: "wtags" }, ...(f.wstg_labels || []).map((l) => {
         const b = badge("WSTG-" + l.id, "st-tested"); b.title = l.name; return b;
@@ -482,6 +493,7 @@ function describe(j) {
   const reasons = Object.entries(j.llm_discard_reasons || {}).map(([k, v]) => `${k}=${v}`).join(", ");
   lines.push(`model ${j.llm_done}/${j.llm_total} done · queue ${j.queue_depth}`
     + (j.llm_avg_seconds ? ` · ${j.llm_avg_seconds}s each` : "") + (j.eta_minutes ? ` · ~${j.eta_minutes} min left` : ""));
+  if (j.start_offset) lines.push(`started at history position ${j.start_offset}: earlier traffic was covered by a previous scan`);
   if (j.skipped_endpoint_cap) lines.push(`skipped ${j.skipped_endpoint_cap} near-duplicate endpoints (see LLM_MAX_PER_ENDPOINT)`);
   if (j.llm_discarded) lines.push(`suggestions discarded: ${j.llm_discarded}${reasons ? " (" + reasons + ")" : ""}`);
   if (j.llm_errors) lines.push(`model errors: ${j.llm_errors}`);
@@ -568,9 +580,9 @@ async function jobAction(path, opts = { method: "POST" }) {
 $("scan-go").onclick = async () => {
   const live = mode() === "live";
   try {
-    const body = { use_llm: $("scan-llm").checked, live };
+    const body = { use_llm: $("scan-llm").checked, live, from_start: !$("scan-new").checked };
     if (live) { body.interval_seconds = +$("scan-interval").value || 15; body.min_batch = +$("scan-batch").value || 1; }
-    else body.count = +$("scan-count").value || 300;
+    else body.count = +$("scan-count").value || 5000;
     state.job = await api("/scan", { method: "POST", body: JSON.stringify(body) });
     lastSeenNew = -1;
     renderJob(); kick();
@@ -592,6 +604,8 @@ function setCoverageView(on) {
   $("view-coverage").hidden = !on;
   $("view-review").hidden = on;
   $("btn-wstg").textContent = on ? "Back to findings" : "WSTG coverage";
+  $("view-masvs").hidden = true;
+  $("btn-masvs").textContent = "MASVS checklist";
   if (on) loadCoverage();
 }
 $("btn-wstg").onclick = () => setCoverageView($("view-coverage").hidden);
@@ -651,12 +665,70 @@ function testRow(t) {
     el("div", { class: "line" }, el("span", { class: "tid", text: "WSTG-" + t.id }), el("span", { class: "tname", text: t.name }),
       badgeEl, t.manual.status && t.status === "findings" ? badge(ST_TEXT[t.manual.status], "st-" + t.manual.status) : null,
       t.open ? el("button", { class: "ghost", text: "Show findings", onclick: () => {
-        state.wstgFilter = t.id; $("f-status").value = "";
+        state.wstgFilter = t.id; state.masvsFilter = null; $("f-status").value = "";
         setCoverageView(false); load();
       } }) : null),
     el("details", {}, el("summary", { text: t.manual.note ? "Manual status and notes ●" : "Manual status and notes" }),
       el("div", { class: "row" }, el("label", { class: "inline" }, "Status ", sel)), note, ro ? null : el("div", { class: "row" }, saveBtn)));
   return row;
+}
+
+// ============================================================ MASVS checklist
+function setMasvsView(on) {
+  setCoverageView(false);
+  $("view-masvs").hidden = !on;
+  $("view-review").hidden = on;
+  $("btn-masvs").textContent = on ? "Back to findings" : "MASVS checklist";
+  if (on) loadChecklist();
+}
+$("btn-masvs").onclick = () => setMasvsView($("view-masvs").hidden);
+
+async function loadChecklist() {
+  const body = $("mas-body");
+  try {
+    const v = await api("/masvs"), s = v.summary;
+    $("mas-summary").replaceChildren(...[
+      [`${s.findings} with findings`, "warn"], [`${s.tested} tested`, ""], [`${s.na} not applicable`, ""], [`${s.untested} untested`, ""],
+    ].map(([t, c]) => el("span", { class: "chip " + c, text: t })));
+    body.replaceChildren(...v.categories.map((cat) => {
+      const done = cat.controls.filter((c) => c.status !== "untested").length;
+      const d = el("details", { class: "cat" },
+        el("summary", {}, el("span", { class: "grow", text: cat.name }),
+          el("span", { class: "count", text: `${done}/${cat.controls.length} covered` })),
+        ...cat.controls.map(controlRow));
+      d.open = state.masOpen.has(cat.code);
+      d.addEventListener("toggle", () => (d.open ? state.masOpen.add(cat.code) : state.masOpen.delete(cat.code)));
+      return d;
+    }));
+  } catch (e) { body.replaceChildren(el("p", { class: "err", text: e.message })); }
+}
+
+function controlRow(c) {
+  const ro = readOnly();
+  const sel = el("select", { "aria-label": "Status for " + c.id },
+    el("option", { value: "", text: "Not set" }), el("option", { value: "tested", text: "Tested" }),
+    el("option", { value: "na", text: "Not applicable" }));
+  sel.value = c.manual.status;
+  const note = el("textarea", { "aria-label": "Notes for " + c.id, placeholder: "What you tried, what you found, why it doesn't apply…" });
+  note.value = c.manual.note;
+  sel.disabled = note.readOnly = ro;
+  const saveBtn = el("button", { class: "ghost", text: "Save", onclick: async () => {
+    try { await api("/masvs/" + c.id, { method: "PUT", body: JSON.stringify({ status: sel.value, note: note.value }) }); }
+    catch (e) { alert(e.message); return; }
+    loadChecklist();
+  } });
+  const label = c.status === "findings" ? `${c.open} finding${c.open > 1 ? "s" : ""}` : ST_TEXT[c.status];
+  return el("div", { class: "wtest" },
+    el("div", { class: "line" }, el("span", { class: "tid", text: c.id }), el("span", { class: "tname", text: c.statement }),
+      badge(label, "st-" + c.status),
+      c.open ? el("button", { class: "ghost", text: "Show findings", onclick: () => {
+        state.masvsFilter = c.id; state.wstgFilter = null; $("f-status").value = "";
+        setMasvsView(false); load();
+      } }) : null),
+    el("details", {}, el("summary", { text: c.manual.note ? "How to check, status and notes ●" : "How to check, status and notes" }),
+      el("ul", { class: "how" }, ...c.how.map((h) => el("li", { text: h }))),
+      el("a", { href: c.url, target: "_blank", rel: "noopener noreferrer", text: "OWASP page for this control" }),
+      el("div", { class: "row" }, el("label", { class: "inline" }, "Status ", sel)), note, ro ? null : el("div", { class: "row" }, saveBtn)));
 }
 
 // ============================================================== report

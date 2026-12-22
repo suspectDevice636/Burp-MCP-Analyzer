@@ -43,6 +43,9 @@ class LLMResult(BaseModel):
 
 
 SCHEMA = LLMResult.model_json_schema()
+# The parser stays lenient (a reply without these still counts), but the model is told it must write them:
+# optional fields are routinely skipped by small models, leaving findings with no reasoning.
+SCHEMA["$defs"]["LLMFinding"]["required"] += ["explanation", "recommendation"]
 
 SYSTEM_PROMPT = """You are a security reviewer assisting a penetration tester. You are shown one HTTP request/response captured from an in-scope target.
 
@@ -54,10 +57,20 @@ Rules:
 - File upload issues: only report one if the REQUEST is an upload (multipart/form-data or a file body sent to an upload endpoint) and the quote shows the problem, such as an accepted dangerous extension or a returned path. A response Content-Type such as image/jpeg is NOT evidence of an upload flaw.
 - Never use a bare header line (for example "Content-Type: image/jpeg") as evidence unless the header itself is the problem. Quote the body or request data that shows it.
 - IDOR only if the traffic itself shows private data (another user's email, address, order, basket, token) returned for an object ID, or an ID used to fetch private data with no authentication at all.
+- explanation: one or two sentences saying why the quoted data is a problem. recommendation: one sentence saying how to fix it. Never leave either empty.
 - The title must state the specific problem and where, not a bare category like "Information Disclosure".
 - Be conservative. Most requests have nothing notable: return {"findings": []}.
 - type must be one of: """ + ", ".join(FINDING_TYPES) + """.
 - severity: low, medium, high or critical. confidence: low, medium or high (high only when the quoted data plainly proves the issue)."""
+
+
+IOS_PROMPT = """
+
+This traffic comes from an iOS app talking to its backend API, not from a web browser. Browser-only issues (CSRF, clickjacking, CSP, CORS, cookie attributes) do not apply. Pay attention to: data the app receives but should not (other users' data, internal fields, server-side secrets or third-party API keys), over-privileged or long-lived tokens, and values the app appears to trust from the server to unlock features (isAdmin, isPremium, price)."""
+
+
+def system_prompt(ex: Exchange) -> str:
+    return SYSTEM_PROMPT + (IOS_PROMPT if ex.target == "ios" else "")
 
 
 @dataclass
@@ -261,7 +274,7 @@ async def triage(ex: Exchange) -> TriageResult:
     """Ask the model for candidate findings on one exchange."""
     try:
         data = await _chat(
-            [{"role": "system", "content": SYSTEM_PROMPT},
+            [{"role": "system", "content": system_prompt(ex)},
              {"role": "user", "content": build_user_prompt(ex)}],
             fmt=SCHEMA,
         )

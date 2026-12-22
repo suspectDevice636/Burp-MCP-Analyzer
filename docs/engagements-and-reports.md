@@ -35,7 +35,7 @@ curl -H "Authorization: Bearer $TOKEN" -H "X-Engagement: e1a2b3c4d" localhost:87
 The engagement's **type** decides the default report layout, and the Report dialog lets you switch
 format on the spot (`GET /api/report?format=pentest|bounty`). Only **confirmed** findings are included.
 
-- **Web app pentest:** one client document: scope, summary table by severity, then every finding in
+- **Pentest:** one client document: scope, summary table by severity, then every finding in
   severity order with affected URL, a CWE reference, description, evidence, remediation and your notes.
 - **Bug bounty:** one **self-contained submission draft per finding**: suggested severity, asset, weakness
   (CWE), summary, steps to reproduce, impact, suggested fix and evidence. It never invents what it
@@ -47,5 +47,25 @@ format on the spot (`GET /api/report?format=pentest|bounty`). Only **confirmed**
 **Draft with model** follows the type too: the bounty prompt writes Summary / Steps to Reproduce /
 Impact / Suggested Fix, builds the steps only from the evidence and your notes, and marks anything it
 can't support as TODO. CWE and severity are suggestions: use the program's own taxonomy and scale.
+
+## Web app or iOS app
+
+Separately from the report type, each engagement says what is being tested. For an **iOS app** the
+traffic is still pulled from Burp (install Burp's CA on the device and handle certificate pinning
+yourself), with these differences:
+
+- Browser-only checks are off (security headers, cookie flags, CORS, CSRF, HTML comments, source maps),
+  and the matching WSTG tests are not counted as checked.
+- Two checks are added: device identifiers or location sent by the app, and long-lived tokens.
+- The model is told it is looking at an app's API.
+- Findings with a clear match also carry an OWASP MASVS tag, shown on the finding and in pentest reports.
+
+An iOS engagement also has a **MASVS checklist** button: the 24 MASVS v2.1.0 controls with short "how to
+check" steps, a link to OWASP's page, and your status and notes. Nothing is ticked off automatically, and
+the steps are this project's summaries, not the full MASTG procedure. A pentest report with the coverage
+appendix includes the checklist. API: `GET /api/masvs`, `PUT /api/masvs/{id}`. MASVS control statements are
+© The OWASP Foundation, [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/).
+
+Only traffic is analyzed: there is no `.ipa` or on-device analysis.
 
 [← Back to the README](../README.md)

@@ -35,7 +35,8 @@ async def current(request: Request) -> Ctx:
     if not meta:
         raise HTTPException(404, "Unknown engagement")
     store = mgr.store(eid)
-    pipeline = Pipeline(store, request.app.state.burp, llm=request.app.state.llm)
+    pipeline = Pipeline(store, request.app.state.burp, llm=request.app.state.llm,
+                        target=meta.get("target", "web"))
     return Ctx(id=eid, meta=meta, store=store, pipeline=pipeline)
 
 

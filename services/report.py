@@ -32,6 +32,8 @@ CWE = {
     "idor_candidate": "CWE-639: Authorization Bypass Through User-Controlled Key",
     "injection_candidate": "CWE-74: Improper Neutralization of Special Elements in Output Used by a Downstream Component ('Injection')",
     "auth_issue": "CWE-287: Improper Authentication",
+    "device_data_sent": "CWE-359: Exposure of Private Personal Information to an Unauthorized Actor",
+    "long_lived_token": "CWE-613: Insufficient Session Expiration",
 }
 
 # Classes many bounty programs exclude or rate very low.
@@ -66,7 +68,7 @@ def _affected(f: dict) -> str:
 
 def build_report(findings: list[dict], title: str = "Penetration Test Findings",
                  kind: str = "pentest", scope: list[str] | None = None,
-                 coverage: dict | None = None) -> str:
+                 coverage: dict | None = None, mobile: dict | None = None) -> str:
     """`coverage` (a wstg.build_view result) adds a WSTG coverage appendix to a pentest report."""
     if kind not in KINDS:
         raise ValueError(f"kind must be one of {KINDS}")
@@ -74,7 +76,23 @@ def build_report(findings: list[dict], title: str = "Penetration Test Findings",
     if kind == "bounty":
         return _bounty(findings, title, scope or [])
     text = _pentest(findings, title, scope or [])
-    return text + _appendix(coverage) if coverage else text
+    if coverage:
+        text += _appendix(coverage)
+    if mobile:
+        text += _masvs_appendix(mobile)
+    return text
+
+
+def _masvs_appendix(view: dict) -> str:
+    lines = ["", "## Appendix: OWASP MASVS v%s checklist" % view["version"], "",
+             "Control statements (c) The OWASP Foundation, CC BY-SA 4.0.", "",
+             "| Control | Statement | Status | Notes |", "|---|---|---|---|"]
+    for cat in view["categories"]:
+        for c in cat["controls"]:
+            note = " ".join((c["manual"]["note"] or "").split()).replace("|", "/")
+            status = STATUS_TEXT[c["status"]] + (f" ({c['open']})" if c["open"] else "")
+            lines.append(f"| {c['id']} | {c['statement']} | {status} | {note} |")
+    return "\n".join(lines) + "\n"
 
 
 STATUS_TEXT = {"findings": "Findings reported", "clear": "Automated checks: nothing found",
@@ -117,6 +135,8 @@ def _pentest(findings: list[dict], title: str, scope: list[str]) -> str:
         tags = [t for t in (f.get("wstg") or "").split(",") if t in wstg.TESTS]
         if tags:
             lines.append("- **WSTG:** " + "; ".join(wstg.label(t) for t in tags))
+        if f.get("masvs"):
+            lines.append("- **MASVS:** " + "; ".join(f"{m['id']} {m['name']}" for m in f["masvs"]))
         lines.append("")
         if f.get("report_text"):
             lines += [f["report_text"], ""]

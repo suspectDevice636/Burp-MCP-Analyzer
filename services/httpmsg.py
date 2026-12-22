@@ -82,6 +82,7 @@ class Exchange:
     path: str  # path + query
     scheme: str | None = None  # None when it cannot be determined
     notes: str = ""
+    target: str = "web"  # "web" or "ios": set from the engagement
     params: dict[str, list[str]] = field(default_factory=dict)
 
     @property

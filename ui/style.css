@@ -121,11 +121,11 @@ pre mark { background: color-mix(in srgb, var(--med) 40%, transparent); color: i
 #dlg-scan { position: fixed; inset: auto 16px 16px auto; margin: 0; width: min(440px, calc(100vw - 32px)); max-height: calc(100vh - 90px); overflow: auto; box-shadow: 0 8px 28px rgba(0,0,0,.45); z-index: 20; }
 
 /* WSTG coverage */
-#view-coverage { max-width: 1000px; margin: 0 auto; padding: 22px; }
+:is(#view-coverage, #view-masvs) { max-width: 1000px; margin: 0 auto; padding: 22px; }
 #cov-summary { margin: 4px 0 14px; }
-#cov-body details.cat { border: 1px solid var(--line); border-radius: 8px; margin: 8px 0; background: var(--panel); }
-#cov-body details.cat > summary { padding: 9px 12px; cursor: pointer; color: var(--ink); display: flex; gap: 8px; align-items: center; }
-#cov-body details.cat > summary .grow { flex: 1; font-weight: 600; }
+:is(#cov-body, #mas-body) details.cat { border: 1px solid var(--line); border-radius: 8px; margin: 8px 0; background: var(--panel); }
+:is(#cov-body, #mas-body) details.cat > summary { padding: 9px 12px; cursor: pointer; color: var(--ink); display: flex; gap: 8px; align-items: center; }
+:is(#cov-body, #mas-body) details.cat > summary .grow { flex: 1; font-weight: 600; }
 .wtest { border-top: 1px solid var(--line); padding: 7px 12px; }
 .wtest .line { display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; }
 .wtest .tid { font-family: var(--mono); font-size: 12px; color: var(--muted); min-width: 92px; }
@@ -151,5 +151,7 @@ pre mark { background: color-mix(in srgb, var(--med) 40%, transparent); color: i
 #legal-footer { box-sizing: border-box; height: 29px; line-height: 17px; text-align: center; font-size: 11.5px; color: var(--muted); padding: 5px 10px; border-top: 1px solid var(--line); }
 
 header { flex: none; }
-#view-engagements, #view-coverage { flex: 1; min-height: 0; overflow: auto; width: 100%; box-sizing: border-box; }
+#view-engagements, :is(#view-coverage, #view-masvs) { flex: 1; min-height: 0; overflow: auto; width: 100%; box-sizing: border-box; }
 #legal-footer { flex: none; }
+.wtest ul.how { list-style: disc; margin: 4px 0 4px 20px; color: var(--muted); }
+.wtest a { color: var(--accent); }

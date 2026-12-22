@@ -18,7 +18,7 @@ class TestNote(BaseModel):
 
 def _ensure_built(ctx: Ctx) -> None:
     if ctx.store.meta_get("coverage_built") is None:
-        wstg.rebuild(ctx.store)
+        wstg.rebuild(ctx.store, ctx.meta.get("target", "web"))
 
 
 @router.get("/wstg")
@@ -41,4 +41,4 @@ async def set_note(test_id: str, body: TestNote, ctx: Ctx = Depends(writable)):
 @router.post("/wstg/rebuild")
 async def rebuild(ctx: Ctx = Depends(writable)):
     """Recount automated coverage from every stored request (after upgrading, or if numbers look stale)."""
-    return {"requests_examined": wstg.rebuild(ctx.store)}
+    return {"requests_examined": wstg.rebuild(ctx.store, ctx.meta.get("target", "web"))}

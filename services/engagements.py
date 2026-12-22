@@ -27,6 +27,7 @@ ID_RE = re.compile(r"^e[0-9a-f]{8}$")
 SCOPE_RE = re.compile(r"^[a-z0-9*._:\-\[\]]+$")
 STATUSES = ("active", "archived")
 KINDS = ("pentest", "bounty")
+TARGETS = ("web", "ios")
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS engagements (
@@ -37,6 +38,7 @@ CREATE TABLE IF NOT EXISTS engagements (
     notes TEXT NOT NULL DEFAULT '',
     status TEXT NOT NULL DEFAULT 'active',
     kind TEXT NOT NULL DEFAULT 'pentest',
+    target TEXT NOT NULL DEFAULT 'web',
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL,
     last_opened TEXT
@@ -96,6 +98,8 @@ class EngagementManager:
         have = {r["name"] for r in self._db.execute("PRAGMA table_info(engagements)")}
         if "kind" not in have:   # registry created before engagement types existed
             self._db.execute("ALTER TABLE engagements ADD COLUMN kind TEXT NOT NULL DEFAULT 'pentest'")
+        if "target" not in have:
+            self._db.execute("ALTER TABLE engagements ADD COLUMN target TEXT NOT NULL DEFAULT 'web'")
         self._db.commit()
         self._stores: dict[str, Store] = {}
 
@@ -139,10 +143,13 @@ class EngagementManager:
                                  (name, exclude or "")).fetchone()
         return r is not None
 
-    def create(self, name: str, client: str = "", scope=(), notes: str = "", kind: str = "pentest") -> dict:
+    def create(self, name: str, client: str = "", scope=(), notes: str = "", kind: str = "pentest",
+               target: str = "web") -> dict:
         name = _clean_name(name)
         if kind not in KINDS:
             raise EngagementError(f"type must be one of {KINDS}")
+        if target not in TARGETS:
+            raise EngagementError(f"target must be one of {TARGETS}")
         if self._name_taken(name):
             raise EngagementError(f"An engagement named '{name}' already exists.")
         scope = normalize_scope(scope)
@@ -150,9 +157,9 @@ class EngagementManager:
         now = _now()
         with self._lock:
             self._db.execute(
-                "INSERT INTO engagements (id, name, client, scope, notes, kind, created_at, updated_at)"
-                " VALUES (?,?,?,?,?,?,?,?)",
-                (eid, name, " ".join(client.split())[:80], json.dumps(scope), notes[:4000], kind, now, now))
+                "INSERT INTO engagements (id, name, client, scope, notes, kind, target, created_at, updated_at)"
+                " VALUES (?,?,?,?,?,?,?,?,?)",
+                (eid, name, " ".join(client.split())[:80], json.dumps(scope), notes[:4000], kind, target, now, now))
             self._db.commit()
         self.store(eid)  # create the database now so the schema exists
         return self._require(eid)
@@ -175,6 +182,10 @@ class EngagementManager:
             if fields["kind"] not in KINDS:
                 raise EngagementError(f"type must be one of {KINDS}")
             sets["kind"] = fields["kind"]
+        if fields.get("target") is not None:
+            if fields["target"] not in TARGETS:
+                raise EngagementError(f"target must be one of {TARGETS}")
+            sets["target"] = fields["target"]
         if fields.get("status") is not None:
             if fields["status"] not in STATUSES:
                 raise EngagementError(f"status must be one of {STATUSES}")

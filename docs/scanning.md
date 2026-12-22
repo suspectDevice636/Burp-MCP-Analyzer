@@ -17,6 +17,13 @@ Either way the work is split in two, so a big capture never blocks you:
    item at a time (~7-9 s each on a 7B model). The page shows queue depth, seconds per item and an
    ETA. The queue survives restarts.
 
+**New traffic only:** each engagement remembers how far into Burp's history it has read, and the next
+scan (once or live) starts there, re-reading the last 20 items to catch responses that arrived late.
+Untick **Only traffic since the last scan** to read from the start again, for example after raising
+`LLM_MAX_PER_ENDPOINT`. It also starts over by itself if Burp's history was cleared, the scope
+changed, or the earlier scan ran without model review and this one uses it. **Clear model queue**
+makes the next model scan start over too. Items the model already reviewed are not sent again.
+
 **Speed:** the model is the bottleneck, so it is not asked about everything. Near-duplicate endpoints
 (same method, host, path template and status, e.g. `/api/products/1`, `/api/products/2`) are reviewed
 at most `LLM_MAX_PER_ENDPOINT` times (default 3; `0` = review all). Images, CSS, JS, empty bodies and
@@ -31,7 +38,7 @@ requests is typically a few hundred model calls, not 1000.
   of burning through the queue; fix it and Resume. A live watch tolerates Burp restarting and gives up
   only after 10 failed polls in a row.
 
-API: `POST /api/scan` (`live`, `interval_seconds`, `min_batch`), `POST /api/scan/{id}/pause|resume|cancel`,
+API: `POST /api/scan` (`count`, `from_start`, `offset`, `live`, `interval_seconds`, `min_batch`), `POST /api/scan/{id}/pause|resume|cancel`,
 `DELETE /api/queue`. `GET /api/scan/{id}` returns `status` (`running`, `paused`, `done`, `error`,
 `canceled`) plus `queue_depth`, `llm_avg_seconds`, `eta_minutes`, `skipped_endpoint_cap` and, in live
 mode, `polls`, `last_poll` and `next_offset`.

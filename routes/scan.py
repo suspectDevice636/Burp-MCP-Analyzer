@@ -13,7 +13,9 @@ router = APIRouter()
 
 class ScanRequest(BaseModel):
     count: int = Field(200, ge=1, le=5000, description="Max history items to pull (once mode)")
-    offset: int = Field(0, ge=0, description="History position to start from")
+    offset: int | None = Field(None, ge=0, description="History position to start from. Omit to "
+                                                     "continue where the last scan stopped")
+    from_start: bool = Field(False, description="Read from the start of history again")
     use_llm: bool | None = Field(None, description="Defaults to LLM_ENABLED")
     regex: str | None = Field(None, description="Only history items matching this regex")
     live: bool = Field(False, description="Keep watching Burp for new traffic until stopped")
@@ -62,8 +64,9 @@ async def start_scan(body: ScanRequest, request: Request, ctx: Ctx = Depends(wri
               interval_seconds=body.interval_seconds if body.live else 0.0,
               min_batch=body.min_batch if body.live else 1)
     app.state.jobs[job.id] = job
+    offset = 0 if body.from_start and body.offset is None else body.offset
     job._task = asyncio.create_task(
-        ctx.pipeline.scan_burp(job, body.count, body.offset, scope, use_llm, body.regex))
+        ctx.pipeline.scan_burp(job, body.count, offset, scope, use_llm, body.regex))
     app.state.tasks.add(job._task)
     job._task.add_done_callback(app.state.tasks.discard)
     return job.public()

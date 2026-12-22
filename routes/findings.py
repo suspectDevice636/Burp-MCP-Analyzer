@@ -1,7 +1,7 @@
 import re
 from typing import Literal
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import PlainTextResponse
 from pydantic import BaseModel
 from pathlib import Path
@@ -9,7 +9,7 @@ from pathlib import Path
 from config.config import settings
 from deps import Ctx, current, writable
 from services import ollama_client
-from services import wstg as wstg_mod
+from services import masvs, wstg as wstg_mod
 from services.report import build_report
 
 router = APIRouter()
@@ -36,13 +36,17 @@ def _get(ctx: Ctx, fid: str) -> dict:
 @router.get("/findings")
 async def list_findings(status: str | None = None, severity: str | None = None,
                         source: str | None = None, url: str | None = None,
-                        wstg: str | None = None, ctx: Ctx = Depends(current)):
+                        wstg: str | None = None, masvs_id: str | None = Query(None, alias="masvs"),
+                        ctx: Ctx = Depends(current)):
     tid = None
     if wstg:
         tid = wstg_mod.normalize_id(wstg)
         if not tid:
             raise HTTPException(400, f"'{wstg}' is not a WSTG v{wstg_mod.VERSION} test ID")
     rows = ctx.store.list_findings(status, severity, source, url, wstg_id=tid)
+    if masvs_id:
+        types = masvs.types_for(masvs_id.upper())
+        rows = [r for r in rows if r["type"] in types]
     return {"total": len(rows), "findings": rows}
 
 
@@ -57,6 +61,7 @@ async def get_finding(fid: str, ctx: Ctx = Depends(current)):
     f["item"] = ctx.store.get_item(f["item_id"]) if f.get("item_id") else None
     f["wstg_labels"] = [{"id": t, "name": wstg_mod.TESTS[t]} for t in (f.get("wstg") or "").split(",")
                         if t in wstg_mod.TESTS]
+    f["masvs_labels"] = masvs.labels(f["type"]) if ctx.meta.get("target") == "ios" else []
     return f
 
 
@@ -94,15 +99,21 @@ async def report(status: str = "confirmed", title: str | None = None,
     """
     kind = format or ctx.meta.get("kind", "pentest")
     rows = ctx.store.list_findings(status=status)
+    if ctx.meta.get("target") == "ios":
+        for r in rows:
+            r["masvs"] = masvs.labels(r["type"])
     name = ctx.meta["client"] or ctx.meta["name"]
     heading = title or (f"{name}: Bug Bounty Submission Drafts" if kind == "bounty"
                         else f"{name}: Penetration Test Findings")
     view = None
     if coverage and kind == "pentest":   # WSTG appendix (pentest layout only)
         if ctx.store.meta_get("coverage_built") is None:
-            wstg_mod.rebuild(ctx.store)
+            wstg_mod.rebuild(ctx.store, ctx.meta.get("target", "web"))
         view = wstg_mod.build_view(ctx.store.list_findings(), ctx.store.coverage(), ctx.store.wstg_notes())
-    return build_report(rows, heading, kind=kind, scope=ctx.meta["scope"], coverage=view)
+    mobile = None
+    if view and ctx.meta.get("target") == "ios":
+        mobile = masvs.build_view(ctx.store.list_findings(), ctx.store.wstg_notes())
+    return build_report(rows, heading, kind=kind, scope=ctx.meta["scope"], coverage=view, mobile=mobile)
 
 
 @router.post("/backup")
